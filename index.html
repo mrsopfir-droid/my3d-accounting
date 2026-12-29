@@ -163,6 +163,7 @@ let products=JSON.parse(localStorage.getItem('my3d_products')||'[]');
 let transfers=JSON.parse(localStorage.getItem('my3d_transfers')||'[]');
 let payments=JSON.parse(localStorage.getItem('my3d_payments')||'[]');
 let openingDebts=JSON.parse(localStorage.getItem('my3d_opening_debts')||'[]');
+let debtAdjustments=JSON.parse(localStorage.getItem('my3d_debt_adjustments')||'[]');
 let editingId=null;
 let carts={};
 
@@ -172,6 +173,7 @@ function save(){
  localStorage.setItem('my3d_transfers',JSON.stringify(transfers));
  localStorage.setItem('my3d_payments',JSON.stringify(payments));
  localStorage.setItem('my3d_opening_debts',JSON.stringify(openingDebts));
+ localStorage.setItem('my3d_debt_adjustments',JSON.stringify(debtAdjustments));
 }
 function toggleOpeningDebtField(){
  const credit=document.getElementById('pointMode').value==='credit';
@@ -243,6 +245,19 @@ function setOpeningDebt(pointId){
  save();renderPoints();
 }
 
+function setCurrentDebt(pointId){
+ const point=points.find(p=>String(p.id)===String(pointId));if(!point)return;
+ const current=cents(balance(pointId));
+ const answer=prompt('Укажи новый текущий долг магазина в рублях. Можно указать 0:',String(fromCents(current)).replace('.',','));
+ if(answer===null)return;
+ const value=Number(answer.replace(',','.'));
+ if(!Number.isFinite(value)||value<0){alert('Введи корректную сумму, не меньше нуля.');return;}
+ const target=cents(value),delta=target-current;
+ if(delta===0){alert('Текущий долг не изменился.');return;}
+ debtAdjustments.push({id:Date.now(),pointId:Number(pointId),pointName:point.name,date:dateNow(),amount:fromCents(delta),note:'Корректировка текущего долга'});
+ save();renderPoints();
+}
+
 function toggleMode(id){
  const p=points.find(x=>String(x.id)===String(id));
  if(!p)return;
@@ -267,6 +282,10 @@ function renderPoints(){
   const mode=document.createElement('p');mode.textContent='Режим: '+modeName(p);
   const debt=document.createElement('p');debt.textContent='Текущий долг: '+money(balance(p.id));
   card.append(title,mode,debt);
+  const debtButton=document.createElement('button');debtButton.className='edit';
+  debtButton.textContent='Изменить текущий долг';
+  debtButton.onclick=()=>setCurrentDebt(p.id);
+  card.append(debtButton);
   if(p.mode==='credit'){
    const opening=openingDebts.find(x=>String(x.pointId)===String(p.id));
    const openingLine=document.createElement('p');
@@ -485,63 +504,69 @@ function editOpeningDebtRecord(debtId,pointId){
 function editTransfer(transferId,pointId){
  const transfer=transfers.find(t=>String(t.id)===String(transferId));
  if(!transfer)return;
- const draft=[];
- const original=Array.isArray(transfer.items)?transfer.items:[];
- for(let i=0;i<original.length;i++){
-  const item=original[i];
-  const name=prompt('Изделие '+(i+1)+' из '+original.length+'. Название:',String(item.name||''));
-  if(name===null)return;
-  if(!name.trim()){alert('Название изделия не может быть пустым.');return;}
-  const qtyText=prompt('Количество для «'+name.trim()+'». Введи 0, чтобы убрать эту строку:',String(item.qty));
-  if(qtyText===null)return;
-  const qty=Number(qtyText.replace(',','.'));
-  if(!Number.isInteger(qty)||qty<0){alert('Количество должно быть целым числом от нуля.');return;}
-  if(qty===0)continue;
-  const priceText=prompt('Цена за штуку для «'+name.trim()+'» (руб.):',String(item.price));
-  if(priceText===null)return;
-  const price=Number(priceText.replace(',','.'));
-  if(!Number.isFinite(price)||price<0){alert('Цена должна быть корректной суммой, не меньше нуля.');return;}
-  draft.push({...item,name:name.trim(),qty,price:fromCents(cents(price))});
+ const area=document.getElementById('historyList');
+ const oldEditor=document.getElementById('transferEditor');if(oldEditor)oldEditor.remove();
+ const editor=document.createElement('div');editor.id='transferEditor';editor.className='card';
+ const heading=document.createElement('h3');heading.textContent='Редактирование передачи';editor.append(heading);
+ const rows=document.createElement('div');editor.append(rows);
+ function addRow(item={name:'',qty:1,price:0}){
+  const row=document.createElement('div');row.className='store-cart';
+  const productLabel=document.createElement('label');productLabel.textContent='Выбрать изделие из каталога';row.append(productLabel);
+  const select=document.createElement('select');
+  const blank=document.createElement('option');blank.value='';blank.textContent='Выбери изделие';select.append(blank);
+  products.forEach(product=>{const option=document.createElement('option');option.value=product.id;option.textContent=product.name;select.append(option);});
+  const existing=products.find(product=>product.name===item.name);
+  if(existing)select.value=String(existing.id);
+  row.append(select);
+  const nameLabel=document.createElement('label');nameLabel.textContent='Название в этой передаче';row.append(nameLabel);
+  const name=document.createElement('input');name.value=item.name||'';name.placeholder='Название изделия';row.append(name);
+  const qtyLabel=document.createElement('label');qtyLabel.textContent='Количество';row.append(qtyLabel);
+  const qty=document.createElement('input');qty.type='number';qty.min='1';qty.step='1';qty.value=item.qty||1;row.append(qty);
+  const priceLabel=document.createElement('label');priceLabel.textContent='Цена за штуку, руб.';row.append(priceLabel);
+  const price=document.createElement('input');price.type='number';price.min='0';price.step='0.01';price.value=item.price??0;row.append(price);
+  select.onchange=()=>{
+   const product=products.find(x=>String(x.id)===select.value);if(!product)return;
+   name.value=product.name;
+   const storePrice=product.prices&&product.prices[pointId];
+   if(storePrice!==undefined)price.value=storePrice;
+  };
+  const remove=document.createElement('button');remove.type='button';remove.className='delete';remove.textContent='Убрать изделие';remove.onclick=()=>row.remove();row.append(remove);
+  rows.append(row);
  }
- if(confirm('Добавить ещё одно изделие в эту передачу?')){
-  const name=prompt('Название нового изделия:');
-  if(name===null)return;
-  if(!name.trim()){alert('Название изделия не может быть пустым.');return;}
-  const qtyText=prompt('Количество:', '1');
-  if(qtyText===null)return;
-  const qty=Number(qtyText.replace(',','.'));
-  if(!Number.isInteger(qty)||qty<1){alert('Количество должно быть целым числом больше нуля.');return;}
-  const priceText=prompt('Цена за штуку (руб.):', '0');
-  if(priceText===null)return;
-  const price=Number(priceText.replace(',','.'));
-  if(!Number.isFinite(price)||price<0){alert('Цена должна быть корректной суммой, не меньше нуля.');return;}
-  draft.push({name:name.trim(),qty,price:fromCents(cents(price))});
- }
- if(!draft.length){alert('В передаче должно остаться хотя бы одно изделие.');return;}
- const totalCents=draft.reduce((sum,item)=>sum+cents(item.qty*item.price),0);
- const total=fromCents(totalCents);
- const description=draft.map(item=>item.name+' — '+item.qty+' шт. × '+money(item.price)).join('\n');
- if(!confirm('Сохранить исправленную передачу на сумму '+money(total)+'?\n\n'+description))return;
- transfer.items=draft;
- transfer.total=total;
- // Для магазинов с оплатой сразу корректируем связанное автоматическое поступление.
- const linkedPayment=payments.find(payment=>
-  String(payment.transferId)===String(transfer.id) ||
-  (String(payment.id)===String(Number(transfer.id)+1)&&payment.note==='Оплата сразу при передаче')
- );
- if(linkedPayment){
-  linkedPayment.amount=total;
-  linkedPayment.transferId=transfer.id;
- }
- save();
- openStoreHistory(pointId);
+ (Array.isArray(transfer.items)?transfer.items:[]).forEach(item=>addRow(item));
+ const add=document.createElement('button');add.type='button';add.className='edit';add.textContent='+ Добавить изделие';add.onclick=()=>addRow();editor.append(add);
+ const saveButton=document.createElement('button');saveButton.className='confirm';saveButton.textContent='Сохранить передачу';
+ saveButton.onclick=()=>{
+  const draft=[];
+  for(const row of rows.children){
+   const fields=row.querySelectorAll('input');
+   const name=fields[0].value.trim(),qty=Number(fields[1].value),price=Number(fields[2].value);
+   if(!name){alert('Укажи название каждого изделия.');return;}
+   if(!Number.isInteger(qty)||qty<1){alert('Количество должно быть целым числом больше нуля.');return;}
+   if(!Number.isFinite(price)||price<0){alert('Цена должна быть корректной суммой, не меньше нуля.');return;}
+   const productId=row.querySelector('select').value;
+   const product=products.find(x=>String(x.id)===productId);
+   draft.push({...(product?{productId:product.id}:{}),name,qty,price:fromCents(cents(price))});
+  }
+  if(!draft.length){alert('В передаче должно остаться хотя бы одно изделие.');return;}
+  const total=fromCents(draft.reduce((sum,item)=>sum+cents(item.qty*item.price),0));
+  const description=draft.map(item=>item.name+' — '+item.qty+' шт. × '+money(item.price)).join('\n');
+  if(!confirm('Сохранить исправленную передачу на сумму '+money(total)+'?\n\n'+description))return;
+  transfer.items=draft;transfer.total=total;
+  const linkedPayment=payments.find(payment=>String(payment.transferId)===String(transfer.id)||(String(payment.id)===String(Number(transfer.id)+1)&&payment.note==='Оплата сразу при передаче'));
+  if(linkedPayment){linkedPayment.amount=total;linkedPayment.transferId=transfer.id;}
+  save();openStoreHistory(pointId);
+ };
+ const cancel=document.createElement('button');cancel.type='button';cancel.className='edit';cancel.textContent='Отмена';cancel.onclick=()=>editor.remove();
+ editor.append(saveButton,cancel);area.prepend(editor);editor.scrollIntoView({behavior:'smooth',block:'start'});
 }
 
 function balance(pointId){
  const opening=sumCents(openingDebts.filter(d=>String(d.pointId)===String(pointId)),d=>d.amount);
  const sent=sumCents(transfers.filter(t=>String(t.pointId)===String(pointId)),t=>t.total);
  const received=sumCents(payments.filter(p=>String(p.pointId)===String(pointId)),p=>p.amount);
- return fromCents(opening+sent-received);
+ const adjusted=sumCents(debtAdjustments.filter(a=>String(a.pointId)===String(pointId)),a=>a.amount);
+ return fromCents(opening+sent-received+adjusted);
 }
 
 function preparePayments(){
@@ -659,7 +684,7 @@ function openStoreHistory(pointId){
 
  const year=document.createElement('select');
  const years=new Set([new Date().getFullYear()]);
- [...transfers,...payments,...openingDebts].forEach(item=>{
+ [...transfers,...payments,...openingDebts,...debtAdjustments].forEach(item=>{
   if(String(item.pointId)!==String(pointId))return;
   const d=new Date(Number(item.id));
   if(!isNaN(d.getTime()))years.add(d.getFullYear());
@@ -704,10 +729,14 @@ function openStoreHistory(pointId){
   const storeOpeningDebts=openingDebts.filter(d=>
    String(d.pointId)===String(pointId)&&inPeriod(d)
   );
+  const storeAdjustments=debtAdjustments.filter(a=>
+   String(a.pointId)===String(pointId)&&inPeriod(a)
+  );
 
   const sent=sumCents(storeTransfers,t=>t.total)/100;
   const received=sumCents(storePayments,p=>p.amount)/100;
   const opening=sumCents(storeOpeningDebts,d=>d.amount)/100;
+  const adjusted=sumCents(storeAdjustments,a=>a.amount)/100;
 
   summary.innerHTML='';
 
@@ -721,14 +750,15 @@ function openStoreHistory(pointId){
   receivedLine.textContent='Получено денег: '+money(received);
 
   const differenceLine=document.createElement('p');
-  differenceLine.textContent='Изменение долга за период: '+money(opening+sent-received);
+  differenceLine.textContent='Изменение долга за период: '+money(opening+sent-received+adjusted);
   const openingLine=document.createElement('p');
   openingLine.textContent='Добавлен начальный долг: '+money(opening);
 
   const currentDebt=document.createElement('p');
   currentDebt.textContent='Текущий общий долг магазина: '+money(balance(pointId));
 
-  summary.append(summaryTitle,openingLine,sentLine,receivedLine,differenceLine,currentDebt);
+  const adjustmentLine=document.createElement('p');adjustmentLine.textContent='Корректировки долга: '+money(adjusted);
+  summary.append(summaryTitle,openingLine,sentLine,receivedLine,adjustmentLine,differenceLine,currentDebt);
 
   eventsArea.innerHTML='';
   const events=[
@@ -744,6 +774,10 @@ function openStoreHistory(pointId){
    ...storeOpeningDebts.map(d=>({
     id:Number(d.id),openingDebtId:d.id,type:'Начальный долг',date:d.date,
     text:d.note||'Начальный долг на момент начала учёта',amount:money(d.amount)
+   })),
+   ...storeAdjustments.map(a=>({
+    id:Number(a.id),type:'Корректировка текущего долга',date:a.date,
+    text:a.note||'Корректировка текущего долга',amount:money(a.amount)
    }))
   ].sort((a,b)=>b.id-a.id);
 
@@ -774,7 +808,8 @@ function openStoreHistory(pointId){
    const amount=document.createElement('strong');
    amount.textContent=event.type==='Передача товара'
     ?'Сумма: '+event.amount
-    :event.type==='Начальный долг'?'Добавлено к долгу: '+event.amount:'Получено: '+event.amount;
+    :event.type==='Начальный долг'?'Добавлено к долгу: '+event.amount
+    :event.type==='Корректировка текущего долга'?'Изменение долга: '+event.amount:'Получено: '+event.amount;
 
    card.append(type,date,description,amount);
 
@@ -840,7 +875,8 @@ function downloadBackup(){
    products,
    transfers,
    payments,
-   openingDebts
+   openingDebts,
+   debtAdjustments
   }
  };
  const blob=new Blob([JSON.stringify(backup,null,2)],{type:'application/json;charset=utf-8'});
@@ -874,7 +910,8 @@ function restoreBackup(event){
     'Изделий: '+data.products.length+'\n'+
     'Передач: '+data.transfers.length+'\n'+
     'Поступлений: '+data.payments.length+'\n'+
-    'Записей начального долга: '+data.openingDebts.length+'\n\n'+
+    'Записей начального долга: '+data.openingDebts.length+'\n'+
+    'Корректировок долга: '+(Array.isArray(data.debtAdjustments)?data.debtAdjustments.length:0)+'\n\n'+
     'Текущие данные на этом устройстве будут заменены. Перед восстановлением рекомендуется скачать резервную копию текущих данных.';
    if(!confirm(message))return;
    points=data.points;
@@ -882,6 +919,7 @@ function restoreBackup(event){
    transfers=data.transfers;
    payments=data.payments;
    openingDebts=data.openingDebts;
+   debtAdjustments=Array.isArray(data.debtAdjustments)?data.debtAdjustments:[];
    carts={};
    editingId=null;
    save();
