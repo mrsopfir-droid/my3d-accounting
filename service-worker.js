@@ -1,4 +1,4 @@
-const CACHE_NAME = 'my3d-accounting-v1';
+const CACHE_NAME = 'my3d-accounting-v3';
 const APP_FILES = [
   './',
   './index.html',
